@@ -70,3 +70,11 @@ def change_password():
     data = require_json_dict(request.get_json(silent=True))
     auth_service.change_password(g.current_user, data)
     return success_response(message="Password updated successfully.")
+
+
+@auth_bp.post("/forgot-password")
+def forgot_password():
+    """Initiate password recovery request."""
+    data = require_json_dict(request.get_json(silent=True))
+    msg = auth_service.request_password_recovery(data.get("email", ""))
+    return success_response(data={"message": msg}, message=msg)

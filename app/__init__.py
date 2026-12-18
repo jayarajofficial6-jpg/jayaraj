@@ -103,22 +103,41 @@ def _register_cli_commands(app: Flask) -> None:
 
     @app.cli.command("seed-slots")
     def seed_slots_command():
-        """Seed initial parking slots if the parking_slots table is empty."""
+        """Seed initial zones, tariffs, and parking slots if empty."""
+        from app.models.zone import ParkingZone
+        from app.services.tariff_service import ensure_default_tariffs
+
+        ensure_default_tariffs()
+
+        if ParkingZone.query.count() == 0:
+            z1 = ParkingZone(code="ZONE-A", name="Zone A - Main Campus Gate", location="Near Admin Block & Central Library", capacity=8, status="Active")
+            z2 = ParkingZone(code="ZONE-B", name="Zone B - Engineering Block", location="Behind School of Computer Science", capacity=6, status="Active")
+            z3 = ParkingZone(code="ZONE-C", name="Zone C - EV & Visitor Bay", location="East Gate Charging Pavilion", capacity=4, status="Active")
+            db.session.add_all([z1, z2, z3])
+            db.session.commit()
+        else:
+            z1 = ParkingZone.query.filter_by(code="ZONE-A").first() or ParkingZone.query.first()
+            z2 = ParkingZone.query.filter_by(code="ZONE-B").first() or z1
+            z3 = ParkingZone.query.filter_by(code="ZONE-C").first() or z1
+
         if ParkingSlot.query.count() > 0:
-            click.echo("Parking slots already exist; skipping seed.")
+            click.echo("Parking slots already exist; skipping slot seed.")
             return
 
         samples = [
-            ParkingSlot(slot_code="A-101", floor="Ground", zone="A", vehicle_type="two_wheeler", hourly_rate=15.00),
-            ParkingSlot(slot_code="A-102", floor="Ground", zone="A", vehicle_type="two_wheeler", hourly_rate=15.00),
-            ParkingSlot(slot_code="B-201", floor="First", zone="B", vehicle_type="four_wheeler", hourly_rate=40.00),
-            ParkingSlot(slot_code="B-202", floor="First", zone="B", vehicle_type="four_wheeler", hourly_rate=40.00),
-            ParkingSlot(slot_code="E-301", floor="Second", zone="EV", vehicle_type="ev", hourly_rate=50.00),
-            ParkingSlot(slot_code="H-401", floor="Ground", zone="H", vehicle_type="heavy", hourly_rate=80.00),
+            ParkingSlot(slot_code="A-101", floor="Ground", zone=z1.name, zone_id=z1.id, vehicle_type="four_wheeler", hourly_rate=20.00),
+            ParkingSlot(slot_code="A-102", floor="Ground", zone=z1.name, zone_id=z1.id, vehicle_type="four_wheeler", hourly_rate=20.00),
+            ParkingSlot(slot_code="A-103", floor="Ground", zone=z1.name, zone_id=z1.id, vehicle_type="suv", hourly_rate=30.00),
+            ParkingSlot(slot_code="A-104", floor="Ground", zone=z1.name, zone_id=z1.id, vehicle_type="two_wheeler", hourly_rate=10.00),
+            ParkingSlot(slot_code="B-201", floor="First", zone=z2.name, zone_id=z2.id, vehicle_type="four_wheeler", hourly_rate=20.00),
+            ParkingSlot(slot_code="B-202", floor="First", zone=z2.name, zone_id=z2.id, vehicle_type="suv", hourly_rate=30.00),
+            ParkingSlot(slot_code="B-203", floor="First", zone=z2.name, zone_id=z2.id, vehicle_type="two_wheeler", hourly_rate=10.00),
+            ParkingSlot(slot_code="C-301", floor="Ground", zone=z3.name, zone_id=z3.id, vehicle_type="ev", hourly_rate=20.00),
+            ParkingSlot(slot_code="C-302", floor="Ground", zone=z3.name, zone_id=z3.id, vehicle_type="ev", hourly_rate=20.00),
         ]
         db.session.add_all(samples)
         db.session.commit()
-        click.echo(f"Seeded {len(samples)} sample parking slots.")
+        click.echo(f"Seeded {len(samples)} sample parking slots across zones.")
 
 
 def create_app(config_name: str | None = None) -> Flask:
@@ -133,7 +152,13 @@ def create_app(config_name: str | None = None) -> Flask:
     jwt.init_app(app)
     cors.init_app(
         app,
-        resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}},
+        resources={
+            r"/api/*": {
+                "origins": app.config["CORS_ORIGINS"],
+                "allow_headers": ["Content-Type", "Authorization"],
+                "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            }
+        },
         supports_credentials=True,
     )
 

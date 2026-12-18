@@ -1,9 +1,9 @@
 """Parking slot management routes."""
 
-from flask import Blueprint, request
+from flask import Blueprint, g, request
 
 from app.services import slot_service
-from app.utils.decorators import admin_required
+from app.utils.decorators import admin_required, staff_required
 from app.utils.errors import ValidationError
 from app.utils.responses import success_response
 from app.utils.validators import parse_datetime, require_json_dict
@@ -16,7 +16,7 @@ slots_bp = Blueprint("slots", __name__, url_prefix="/api/slots")
 def create_slot():
     """Add a new parking slot (Admin only)."""
     data = require_json_dict(request.get_json(silent=True))
-    slot = slot_service.create_slot(data)
+    slot = slot_service.create_slot(data, actor=g.current_user)
     return success_response(
         data=slot.to_dict(),
         message="Parking slot created successfully.",
@@ -83,8 +83,20 @@ def get_slot(slot_id: int):
 def update_slot(slot_id: int):
     """Update parking slot details (Admin only)."""
     data = require_json_dict(request.get_json(silent=True))
-    slot = slot_service.update_slot(slot_id, data)
+    slot = slot_service.update_slot(slot_id, data, actor=g.current_user)
     return success_response(data=slot.to_dict(), message="Parking slot updated successfully.")
+
+
+@slots_bp.patch("/<int:slot_id>/status")
+@staff_required
+def update_slot_status(slot_id: int):
+    """Update parking slot status / maintenance note (Attendant or Admin)."""
+    data = require_json_dict(request.get_json(silent=True))
+    payload = {"status": data.get("status")}
+    if "maintenance_note" in data:
+        payload["maintenance_note"] = data["maintenance_note"]
+    slot = slot_service.update_slot(slot_id, payload, actor=g.current_user)
+    return success_response(data=slot.to_dict(), message="Parking slot status updated successfully.")
 
 
 @slots_bp.delete("/<int:slot_id>")

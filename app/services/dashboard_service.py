@@ -11,6 +11,7 @@ from app.models.payment import Payment
 from app.models.slot import ParkingSlot
 from app.models.user import User
 from app.models.vehicle import Vehicle
+from app.services.audit_service import record_audit_event
 from app.services.slot_service import get_slot_availability_summary
 from app.utils.errors import NotFoundError, ValidationError
 
@@ -127,13 +128,13 @@ def list_all_users(role: str | None = None) -> list[User]:
     query = User.query
     if role:
         clean_role = role.strip().lower()
-        if clean_role not in ("user", "admin"):
-            raise ValidationError("Invalid role filter. Allowed: user, admin.")
+        if clean_role not in ("user", "attendant", "admin"):
+            raise ValidationError("Invalid role filter. Allowed: user, attendant, admin.")
         query = query.filter(User.role == clean_role)
     return query.order_by(User.created_at.desc()).all()
 
 
-def set_user_active_status(user_id: int, is_active: bool) -> User:
+def set_user_active_status(user_id: int, is_active: bool, actor: User | None = None) -> User:
     """Activate or deactivate a user account."""
     if not isinstance(is_active, bool):
         raise ValidationError("Field 'is_active' must be a boolean.")
@@ -141,5 +142,31 @@ def set_user_active_status(user_id: int, is_active: bool) -> User:
     if not user:
         raise NotFoundError("User not found.")
     user.is_active = is_active
+    record_audit_event(
+        actor,
+        "USER_ACTIVATED" if is_active else "USER_DEACTIVATED",
+        f"{user.full_name} (ID: {user.id})",
+        "Status updated via Admin Users panel",
+    )
+    db.session.commit()
+    return user
+
+
+def set_user_role(user_id: int, role: str, actor: User | None = None) -> User:
+    """Update a user's role (user, attendant, admin)."""
+    clean_role = str(role or "").strip().lower()
+    if clean_role not in ("user", "attendant", "admin"):
+        raise ValidationError("Invalid role. Allowed: user, attendant, admin.")
+    user = db.session.get(User, user_id)
+    if not user:
+        raise NotFoundError("User not found.")
+    old_role = user.role
+    user.role = clean_role
+    record_audit_event(
+        actor,
+        "ROLE_CHANGED",
+        f"{user.full_name} (ID: {user.id})",
+        f"{old_role} -> {clean_role}",
+    )
     db.session.commit()
     return user

@@ -22,10 +22,11 @@ class User(db.Model):
     phone = db.Column(db.String(20), nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(
-        db.Enum("user", "admin", name="user_role_enum"),
+        db.Enum("user", "attendant", "admin", name="user_role_enum"),
         nullable=False,
         default="user",
     )
+    assigned_zone_id = db.Column(db.Integer, nullable=True)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=_utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
@@ -66,6 +67,7 @@ class User(db.Model):
             "email": self.email,
             "phone": self.phone,
             "role": self.role,
+            "assigned_zone_id": self.assigned_zone_id,
             "is_active": self.is_active,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,

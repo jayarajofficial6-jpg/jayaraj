@@ -10,6 +10,7 @@ from app.models.booking import Booking
 from app.models.slot import ParkingSlot
 from app.models.user import User
 from app.models.vehicle import Vehicle
+from app.services.audit_service import record_audit_event
 from app.utils.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.utils.validators import optional_str, parse_datetime
 
@@ -191,10 +192,10 @@ def list_bookings(
     slot_id: int | None = None,
     user_id_filter: int | None = None,
 ) -> list[Booking]:
-    """List bookings for current user or all bookings for admin."""
+    """List bookings for current user or all bookings for admin/attendant."""
     query = Booking.query
 
-    if user.role != "admin":
+    if user.role not in ("admin", "attendant"):
         query = query.filter(Booking.user_id == user.id)
     elif user_id_filter is not None:
         query = query.filter(Booking.user_id == user_id_filter)
@@ -212,26 +213,29 @@ def list_bookings(
     return query.order_by(Booking.created_at.desc()).all()
 
 
-def get_booking(user: User, booking_ref: str | int) -> Booking:
-    """Fetch a booking by numeric id or booking_code, enforcing ownership or admin."""
+def _resolve_booking_by_ref(booking_ref: str | int) -> Booking:
+    """Resolve a Booking by numeric ID or booking_code without role filtering."""
     booking = None
     if isinstance(booking_ref, int) or (isinstance(booking_ref, str) and booking_ref.isdigit()):
         booking = db.session.get(Booking, int(booking_ref))
     elif isinstance(booking_ref, str):
         booking = Booking.query.filter_by(booking_code=booking_ref.strip().upper()).first()
-
     if not booking:
         raise NotFoundError("Booking not found.")
-    if user.role != "admin" and booking.user_id != user.id:
+    return booking
+
+
+def get_booking(user: User, booking_ref: str | int) -> Booking:
+    """Fetch a booking by numeric id or booking_code, enforcing ownership or admin/attendant."""
+    booking = _resolve_booking_by_ref(booking_ref)
+    if user.role not in ("admin", "attendant") and booking.user_id != user.id:
         raise ForbiddenError("You do not have permission to view this booking.")
     return booking
 
 
-def approve_booking(admin_user: User, booking_id: int, remarks: str | None = None) -> Booking:
+def approve_booking(admin_user: User, booking_ref: str | int, remarks: str | None = None) -> Booking:
     """Approve a pending booking after re-validating slot availability."""
-    booking = db.session.get(Booking, booking_id)
-    if not booking:
-        raise NotFoundError("Booking not found.")
+    booking = _resolve_booking_by_ref(booking_ref)
     if booking.status != "pending":
         raise ConflictError(f"Only pending bookings can be approved (current status: {booking.status}).")
 
@@ -255,15 +259,14 @@ def approve_booking(admin_user: User, booking_id: int, remarks: str | None = Non
     if booking.start_time <= now < booking.end_time:
         booking.slot.status = "occupied"
 
+    record_audit_event(admin_user, "BOOKING_APPROVED", booking.booking_code, remarks or "Approved pending booking")
     db.session.commit()
     return booking
 
 
-def reject_booking(admin_user: User, booking_id: int, remarks: str | None = None) -> Booking:
+def reject_booking(admin_user: User, booking_ref: str | int, remarks: str | None = None) -> Booking:
     """Reject a pending booking."""
-    booking = db.session.get(Booking, booking_id)
-    if not booking:
-        raise NotFoundError("Booking not found.")
+    booking = _resolve_booking_by_ref(booking_ref)
     if booking.status != "pending":
         raise ConflictError(f"Only pending bookings can be rejected (current status: {booking.status}).")
 
@@ -272,13 +275,14 @@ def reject_booking(admin_user: User, booking_id: int, remarks: str | None = None
     if remarks is not None:
         booking.admin_remarks = remarks
 
+    record_audit_event(admin_user, "BOOKING_REJECTED", booking.booking_code, remarks or "Rejected pending booking")
     db.session.commit()
     return booking
 
 
-def cancel_booking(user: User, booking_id: int, remarks: str | None = None) -> Booking:
+def cancel_booking(user: User, booking_ref: str | int, remarks: str | None = None) -> Booking:
     """Cancel a pending or approved booking and release slot if occupied."""
-    booking = get_booking(user, booking_id)
+    booking = get_booking(user, booking_ref)
     if booking.status not in ("pending", "approved"):
         raise ConflictError(f"Cannot cancel a booking with status '{booking.status}'.")
 
@@ -292,13 +296,15 @@ def cancel_booking(user: User, booking_id: int, remarks: str | None = None) -> B
 
     db.session.flush()
     _sync_slot_occupancy_on_release(booking.slot)
+    if user.role in ("admin", "attendant"):
+        record_audit_event(user, "BOOKING_CANCELLED", booking.booking_code, remarks or "Cancelled by staff/admin")
     db.session.commit()
     return booking
 
 
-def complete_booking(user: User, booking_id: int) -> Booking:
+def complete_booking(user: User, booking_ref: str | int) -> Booking:
     """Mark an approved booking as completed and free the slot if no longer occupied."""
-    booking = get_booking(user, booking_id)
+    booking = get_booking(user, booking_ref)
     if booking.status != "approved":
         raise ConflictError(f"Only approved bookings can be completed (current status: {booking.status}).")
 

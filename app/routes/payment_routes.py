@@ -2,7 +2,7 @@
 
 from flask import Blueprint, g, request
 
-from app.services import payment_service
+from app.services import payment_service, session_service
 from app.utils.decorators import admin_required, auth_required
 from app.utils.errors import ValidationError
 from app.utils.responses import success_response
@@ -70,6 +70,14 @@ def get_payment_by_booking(booking_id: int):
     """Fetch payment details for a specific booking."""
     payment = payment_service.get_payment_by_booking(g.current_user, booking_id)
     return success_response(data=payment.to_dict(), message="Payment fetched successfully.")
+
+
+@payments_bp.get("/receipt/<receipt_no>")
+@auth_required
+def get_receipt(receipt_no: str):
+    """Fetch a payment receipt by receipt number or session code."""
+    payment = session_service.get_receipt(g.current_user, receipt_no)
+    return success_response(data=payment.to_dict(), message="Receipt fetched successfully.")
 
 
 @payments_bp.patch("/<int:payment_id>/status")

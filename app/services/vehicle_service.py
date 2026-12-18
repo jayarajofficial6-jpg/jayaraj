@@ -21,6 +21,7 @@ def add_vehicle(user: User, data: dict) -> Vehicle:
     brand = optional_str(data, "brand", max_length=80)
     model = optional_str(data, "model", max_length=80)
     color = optional_str(data, "color", max_length=40)
+    notes = optional_str(data, "notes", max_length=255)
 
     if Vehicle.query.filter_by(vehicle_number=vehicle_number).first():
         raise ConflictError(f"Vehicle '{vehicle_number}' is already registered.")
@@ -41,6 +42,7 @@ def add_vehicle(user: User, data: dict) -> Vehicle:
         brand=brand,
         model=model,
         color=color,
+        notes=notes,
     )
     db.session.add(vehicle)
     db.session.commit()
@@ -53,10 +55,10 @@ def list_vehicles(
     vehicle_type: str | None = None,
     search: str | None = None,
 ) -> list[Vehicle]:
-    """List vehicles owned by the user (or all vehicles for admins)."""
+    """List vehicles owned by the user (or all vehicles for admins/attendants)."""
     query = Vehicle.query
 
-    if user.role != "admin":
+    if user.role not in ("admin", "attendant"):
         query = query.filter(Vehicle.user_id == user.id)
     elif user_id_filter is not None:
         query = query.filter(Vehicle.user_id == user_id_filter)
@@ -118,6 +120,10 @@ def update_vehicle(user: User, vehicle_id: int, data: dict) -> Vehicle:
 
     if "color" in data:
         vehicle.color = optional_str(data, "color", max_length=40)
+        updated = True
+
+    if "notes" in data:
+        vehicle.notes = optional_str(data, "notes", max_length=255)
         updated = True
 
     if not updated:

@@ -56,3 +56,4 @@ def role_required(*allowed_roles: str):
 
 
 admin_required = role_required("admin")
+staff_required = role_required("attendant", "admin")

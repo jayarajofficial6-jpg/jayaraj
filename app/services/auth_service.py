@@ -132,3 +132,9 @@ def change_password(user: User, data: dict) -> None:
     new_password = validate_password(data.get("new_password", ""))
     user.set_password(new_password)
     db.session.commit()
+
+
+def request_password_recovery(raw_email: str) -> str:
+    """Validate email and return a non-enumerating recovery message."""
+    email = validate_email(raw_email)
+    return f"If an account exists for {email}, password recovery instructions have been recorded. Contact the campus administrator for a reset."

@@ -95,39 +95,39 @@ def get_booking(booking_ref: str):
     return success_response(data=booking.to_dict(), message="Booking fetched successfully.")
 
 
-@bookings_bp.route("/<int:booking_id>/approve", methods=["PATCH", "POST"])
+@bookings_bp.route("/<booking_ref>/approve", methods=["PATCH", "POST"])
 @admin_required
-def approve_booking(booking_id: int):
+def approve_booking(booking_ref: str):
     """Approve a pending booking (Admin only)."""
     payload = request.get_json(silent=True) or {}
     remarks = optional_str(payload, "admin_remarks", max_length=255) if isinstance(payload, dict) else None
-    booking = booking_service.approve_booking(g.current_user, booking_id, remarks=remarks)
+    booking = booking_service.approve_booking(g.current_user, booking_ref, remarks=remarks)
     return success_response(data=booking.to_dict(), message="Booking approved successfully.")
 
 
-@bookings_bp.route("/<int:booking_id>/reject", methods=["PATCH", "POST"])
+@bookings_bp.route("/<booking_ref>/reject", methods=["PATCH", "POST"])
 @admin_required
-def reject_booking(booking_id: int):
+def reject_booking(booking_ref: str):
     """Reject a pending booking (Admin only)."""
     payload = request.get_json(silent=True) or {}
     remarks = optional_str(payload, "admin_remarks", max_length=255) if isinstance(payload, dict) else None
-    booking = booking_service.reject_booking(g.current_user, booking_id, remarks=remarks)
+    booking = booking_service.reject_booking(g.current_user, booking_ref, remarks=remarks)
     return success_response(data=booking.to_dict(), message="Booking rejected successfully.")
 
 
-@bookings_bp.route("/<int:booking_id>/cancel", methods=["PATCH", "POST"])
+@bookings_bp.route("/<booking_ref>/cancel", methods=["PATCH", "POST"])
 @auth_required
-def cancel_booking(booking_id: int):
+def cancel_booking(booking_ref: str):
     """Cancel a booking (Owner or Admin)."""
     payload = request.get_json(silent=True) or {}
     remarks = optional_str(payload, "reason", max_length=255) if isinstance(payload, dict) else None
-    booking = booking_service.cancel_booking(g.current_user, booking_id, remarks=remarks)
+    booking = booking_service.cancel_booking(g.current_user, booking_ref, remarks=remarks)
     return success_response(data=booking.to_dict(), message="Booking cancelled successfully.")
 
 
-@bookings_bp.route("/<int:booking_id>/complete", methods=["PATCH", "POST"])
+@bookings_bp.route("/<booking_ref>/complete", methods=["PATCH", "POST"])
 @auth_required
-def complete_booking(booking_id: int):
+def complete_booking(booking_ref: str):
     """Mark an approved booking as completed and release the slot."""
-    booking = booking_service.complete_booking(g.current_user, booking_id)
+    booking = booking_service.complete_booking(g.current_user, booking_ref)
     return success_response(data=booking.to_dict(), message="Booking completed successfully.")

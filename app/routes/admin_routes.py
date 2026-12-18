@@ -1,8 +1,8 @@
 """Admin dashboard and user management routes."""
 
-from flask import Blueprint, request
+from flask import Blueprint, g, request
 
-from app.services import dashboard_service
+from app.services import audit_service, dashboard_service
 from app.utils.decorators import admin_required
 from app.utils.responses import success_response
 from app.utils.validators import require_json_dict
@@ -38,8 +38,32 @@ def list_users():
 def toggle_user_status(user_id: int):
     """Activate or deactivate a user account (Admin only)."""
     data = require_json_dict(request.get_json(silent=True))
-    user = dashboard_service.set_user_active_status(user_id, data.get("is_active"))
+    user = dashboard_service.set_user_active_status(user_id, data.get("is_active"), actor=g.current_user)
     return success_response(
         data=user.to_dict(),
         message="User account status updated successfully.",
+    )
+
+
+@admin_bp.patch("/users/<int:user_id>/role")
+@admin_required
+def update_user_role(user_id: int):
+    """Update a user's role (Admin only)."""
+    data = require_json_dict(request.get_json(silent=True))
+    user = dashboard_service.set_user_role(user_id, data.get("role"), actor=g.current_user)
+    return success_response(
+        data=user.to_dict(),
+        message="User role updated successfully.",
+    )
+
+
+@admin_bp.get("/audit-logs")
+@admin_required
+def list_audit_logs():
+    """List system audit log entries (Admin only)."""
+    logs = audit_service.list_audit_logs()
+    return success_response(
+        data=[entry.to_dict() for entry in logs],
+        message="Audit logs fetched successfully.",
+        meta={"count": len(logs)},
     )

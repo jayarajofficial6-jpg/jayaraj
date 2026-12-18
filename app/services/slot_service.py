@@ -7,9 +7,13 @@ from sqlalchemy import func
 from app.extensions import db
 from app.models.booking import Booking
 from app.models.slot import ParkingSlot
+from app.models.user import User
+from app.models.zone import ParkingZone
+from app.services.audit_service import record_audit_event
 from app.utils.errors import ConflictError, NotFoundError, ValidationError
 from app.utils.validators import (
     normalize_vehicle_type,
+    optional_str,
     require_non_empty_str,
     validate_decimal_amount,
     validate_slot_status,
@@ -20,7 +24,7 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def create_slot(data: dict) -> ParkingSlot:
+def create_slot(data: dict, actor: User | None = None) -> ParkingSlot:
     """Create a new parking slot."""
     slot_code = require_non_empty_str(data, "slot_code", max_length=20).upper()
     vehicle_type = normalize_vehicle_type(data.get("vehicle_type", ""))
@@ -30,16 +34,28 @@ def create_slot(data: dict) -> ParkingSlot:
         if data.get("floor") is not None
         else "Ground"
     )
-    zone = (
-        require_non_empty_str(data, "zone", max_length=30)
-        if data.get("zone") is not None
-        else "A"
-    )
+    zone_id = None
+    if data.get("zone_id") is not None and str(data.get("zone_id")).strip() != "":
+        try:
+            zone_id = int(data["zone_id"])
+        except (TypeError, ValueError):
+            raise ValidationError("Field 'zone_id' must be an integer.")
+        zone_obj = db.session.get(ParkingZone, zone_id)
+        if not zone_obj:
+            raise NotFoundError("Parking zone not found.")
+        zone = zone_obj.name
+    else:
+        zone = (
+            require_non_empty_str(data, "zone", max_length=60)
+            if data.get("zone") is not None
+            else "A"
+        )
     status = (
         validate_slot_status(data["status"])
         if data.get("status") is not None
         else "available"
     )
+    maintenance_note = optional_str(data, "maintenance_note", max_length=255)
     is_active = bool(data.get("is_active", True))
 
     if ParkingSlot.query.filter_by(slot_code=slot_code).first():
@@ -49,12 +65,15 @@ def create_slot(data: dict) -> ParkingSlot:
         slot_code=slot_code,
         floor=floor,
         zone=zone,
+        zone_id=zone_id,
         vehicle_type=vehicle_type,
         hourly_rate=hourly_rate,
         status=status,
+        maintenance_note=maintenance_note,
         is_active=is_active,
     )
     db.session.add(slot)
+    record_audit_event(actor, "SLOT_CREATED", slot_code, f"{vehicle_type} in {zone}")
     db.session.commit()
     return slot
 
@@ -126,7 +145,7 @@ def get_slot(slot_id: int) -> ParkingSlot:
     return slot
 
 
-def update_slot(slot_id: int, data: dict) -> ParkingSlot:
+def update_slot(slot_id: int, data: dict, actor: User | None = None) -> ParkingSlot:
     """Update parking slot configuration or status."""
     slot = get_slot(slot_id)
     updated = False
@@ -147,7 +166,19 @@ def update_slot(slot_id: int, data: dict) -> ParkingSlot:
         updated = True
 
     if "zone" in data:
-        slot.zone = require_non_empty_str(data, "zone", max_length=30)
+        slot.zone = require_non_empty_str(data, "zone", max_length=60)
+        updated = True
+
+    if "zone_id" in data and data["zone_id"] is not None:
+        try:
+            zid = int(data["zone_id"])
+        except (TypeError, ValueError):
+            raise ValidationError("Field 'zone_id' must be an integer.")
+        zone_obj = db.session.get(ParkingZone, zid)
+        if not zone_obj:
+            raise NotFoundError("Parking zone not found.")
+        slot.zone_id = zid
+        slot.zone = zone_obj.name
         updated = True
 
     if "vehicle_type" in data:
@@ -159,7 +190,16 @@ def update_slot(slot_id: int, data: dict) -> ParkingSlot:
         updated = True
 
     if "status" in data:
-        slot.status = validate_slot_status(data.get("status", ""))
+        new_status = validate_slot_status(data.get("status", ""))
+        if slot.status == "occupied" and new_status == "maintenance":
+            raise ConflictError("Cannot mark an occupied slot unavailable until the active session closes.")
+        slot.status = new_status
+        if new_status != "maintenance":
+            slot.maintenance_note = None
+        updated = True
+
+    if "maintenance_note" in data:
+        slot.maintenance_note = optional_str(data, "maintenance_note", max_length=255)
         updated = True
 
     if "is_active" in data:
@@ -171,6 +211,13 @@ def update_slot(slot_id: int, data: dict) -> ParkingSlot:
     if not updated:
         raise ValidationError("No valid parking slot fields provided for update.")
 
+    if "status" in data:
+        record_audit_event(
+            actor,
+            "SLOT_STATUS_UPDATED",
+            slot.slot_code,
+            f"Changed to {slot.status}" + (f": {slot.maintenance_note}" if slot.maintenance_note else ""),
+        )
     db.session.commit()
     return slot
 
@@ -199,7 +246,7 @@ def get_slot_availability_summary() -> dict:
         .group_by(ParkingSlot.status)
         .all()
     )
-    status_counts = {"available": 0, "occupied": 0, "maintenance": 0}
+    status_counts = {"available": 0, "occupied": 0, "reserved": 0, "maintenance": 0}
     for st, count in status_rows:
         status_counts[st] = count
 
@@ -217,7 +264,7 @@ def get_slot_availability_summary() -> dict:
     for vtype, st, count in category_rows:
         bucket = by_vehicle_type.setdefault(
             vtype,
-            {"total": 0, "available": 0, "occupied": 0, "maintenance": 0},
+            {"total": 0, "available": 0, "occupied": 0, "reserved": 0, "maintenance": 0},
         )
         bucket[st] = count
         bucket["total"] += count
@@ -227,6 +274,7 @@ def get_slot_availability_summary() -> dict:
         "total_slots": total,
         "available_slots": status_counts["available"],
         "occupied_slots": status_counts["occupied"],
+        "reserved_slots": status_counts["reserved"],
         "maintenance_slots": status_counts["maintenance"],
         "by_vehicle_type": by_vehicle_type,
     }

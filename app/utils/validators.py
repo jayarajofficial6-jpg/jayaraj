@@ -21,8 +21,8 @@ VEHICLE_TYPE_ALIASES = {
     "4w": "four_wheeler",
     "car": "four_wheeler",
     "sedan": "four_wheeler",
-    "suv": "four_wheeler",
     "hatchback": "four_wheeler",
+    "suv": "suv",
     "ev": "ev",
     "electric": "ev",
     "electric_vehicle": "ev",
@@ -32,7 +32,14 @@ VEHICLE_TYPE_ALIASES = {
     "van": "heavy",
 }
 
-SLOT_STATUSES = {"available", "occupied", "maintenance"}
+SLOT_STATUSES = {"available", "occupied", "reserved", "maintenance"}
+SLOT_STATUS_ALIASES = {
+    "available": "available",
+    "occupied": "occupied",
+    "reserved": "reserved",
+    "maintenance": "maintenance",
+    "unavailable": "maintenance",
+}
 PAYMENT_METHODS = {"card", "upi", "cash", "netbanking", "wallet"}
 PAYMENT_STATUSES = {"pending", "paid", "failed", "refunded"}
 
@@ -126,9 +133,9 @@ def validate_slot_status(raw_status: str) -> str:
     """Validate parking slot status."""
     if not isinstance(raw_status, str) or not raw_status.strip():
         raise ValidationError("Slot status is required.")
-    status = raw_status.strip().lower()
-    if status not in SLOT_STATUSES:
-        raise ValidationError("Invalid status. Allowed values: available, occupied, maintenance.")
+    status = SLOT_STATUS_ALIASES.get(raw_status.strip().lower())
+    if not status or status not in SLOT_STATUSES:
+        raise ValidationError("Invalid status. Allowed values: available, occupied, reserved, maintenance.")
     return status
 
 
